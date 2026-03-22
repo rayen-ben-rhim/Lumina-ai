@@ -1,0 +1,17 @@
+{
+  "name": "Lumina Learning",
+  "short_name": "Lumina",
+  "description": "Turn YouTube playlists into structured courses with progress, quizzes, and a clean learning experience.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#6366f1",
+  "icons": [
+    {
+      "src": "/placeholder.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
