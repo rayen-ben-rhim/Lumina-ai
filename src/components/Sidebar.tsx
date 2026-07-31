@@ -1,23 +1,44 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import {
-  LayoutDashboard, BookOpen, Settings, PlusCircle, LogOut,
-  Sparkles, ChevronRight, X,
-} from "lucide-react";
+  SquaresFour, GraduationCap, GearSix, Plus, SignOut,
+  CaretRight, X, SunHorizon, SunDim, MoonStars,
+  type Icon,
+} from "@phosphor-icons/react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { useImportModal } from "@/components/ImportModal";
+import { Logo } from "@/components/Logo";
 
-const navItems = [
-  { icon: LayoutDashboard, label: "Dashboard", path: "/", section: "main" },
-  { icon: BookOpen, label: "My Courses", path: "/courses", section: "main" },
-  { icon: Settings, label: "Settings", path: "/settings", section: "other" },
+type NavItem = { icon: Icon; label: string; path: string };
+
+const navItems: NavItem[] = [
+  { icon: SquaresFour, label: "Dashboard", path: "/" },
+  { icon: GraduationCap, label: "My Courses", path: "/courses" },
+  { icon: GearSix, label: "Settings", path: "/settings" },
 ];
 
 let globalToggle: ((v?: boolean) => void) | null = null;
 
+// The sidebar remounts on every route change (each page renders its own
+// <Sidebar />), so we only play the entrance animation on the first mount
+// per session to avoid a "refresh" feel when navigating.
+let hasAnimatedOnce = false;
+
 export function useSidebarToggle() {
   const toggle = useCallback((v?: boolean) => globalToggle?.(v), []);
   return { toggleSidebar: toggle };
+}
+
+const navSpring = { type: "spring" as const, stiffness: 420, damping: 34 };
+
+function useGreeting() {
+  return useMemo(() => {
+    const h = new Date().getHours();
+    if (h < 12) return { text: "Good morning", Icon: SunHorizon };
+    if (h < 18) return { text: "Good afternoon", Icon: SunDim };
+    return { text: "Good evening", Icon: MoonStars };
+  }, []);
 }
 
 const Sidebar = () => {
@@ -26,19 +47,26 @@ const Sidebar = () => {
   const { user, signOut } = useAuth();
   const { openImport } = useImportModal();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const reduce = useReducedMotion();
+  const greeting = useGreeting();
+  const [animateIn] = useState(() => !hasAnimatedOnce);
+
+  useEffect(() => {
+    hasAnimatedOnce = true;
+  }, []);
 
   useEffect(() => {
     globalToggle = (v?: boolean) => setMobileOpen((prev) => v ?? !prev);
     return () => { globalToggle = null; };
   }, []);
 
-  // Close sidebar on route change (mobile)
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
 
   const fullName =
     user?.user_metadata?.full_name || user?.email?.split("@")[0] || "User";
+  const firstName = fullName.split(" ")[0];
   const initials = fullName
     .split(" ")
     .map((w: string) => w[0])
@@ -48,166 +76,174 @@ const Sidebar = () => {
   const avatarUrl = user?.user_metadata?.avatar_url as string | undefined;
   const email = user?.email || "";
 
-  const isActive = (item: (typeof navItems)[number]) => {
-    if (item.label === "Dashboard" && location.pathname === "/") return true;
-    if (item.label === "My Courses" && location.pathname.startsWith("/courses")) return true;
-    if (item.label === "Settings" && location.pathname === "/settings") return true;
-    return item.path !== "/" && location.pathname === item.path;
+  const isActive = (item: NavItem) => {
+    if (item.path === "/") return location.pathname === "/";
+    return location.pathname.startsWith(item.path);
   };
 
-  const mainItems = navItems.filter((i) => i.section === "main");
-  const otherItems = navItems.filter((i) => i.section === "other");
+  const entrance = (delay: number) => {
+    if (!animateIn) return { initial: false as const };
+    if (reduce) {
+      return { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.15 } };
+    }
+    return {
+      initial: { opacity: 0, y: 6 },
+      animate: { opacity: 1, y: 0 },
+      transition: { type: "spring" as const, stiffness: 300, damping: 30, delay },
+    };
+  };
 
-  const navContent = (
-    <>
-      {/* Logo */}
-      <div className="px-5 pt-6 pb-5 flex items-center justify-between">
-        <div
-          className="flex items-center gap-2.5 cursor-pointer group"
-          onClick={() => navigate("/")}
-        >
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-primary to-[#4f46e5] flex items-center justify-center shadow-lg shadow-primary/25 group-hover:shadow-primary/40 transition-shadow">
-            <Sparkles className="w-4.5 h-4.5 text-white" />
-          </div>
-          <div>
-            <h1 className="text-[15px] font-bold text-foreground leading-tight">Lumina</h1>
-            <p className="text-[10px] font-medium tracking-wider text-muted-foreground uppercase leading-tight">Learning</p>
-          </div>
-        </div>
+  const renderNavButton = (item: NavItem, layoutId: string) => {
+    const active = isActive(item);
+    return (
+      <button
+        key={`${layoutId}-${item.label}`}
+        onClick={() => navigate(item.path)}
+        className={`w-full flex items-center gap-3 px-3 py-[9px] rounded-lg text-[13.5px] transition-colors duration-200 relative ${
+          active
+            ? "text-foreground font-medium"
+            : "text-muted-foreground font-normal hover:text-foreground"
+        }`}
+      >
+        {active && (
+          <motion.div
+            layoutId={layoutId}
+            className="absolute inset-0 rounded-lg bg-secondary ring-1 ring-inset ring-border/60"
+            transition={navSpring}
+          />
+        )}
+        <item.icon
+          size={19}
+          weight={active ? "fill" : "regular"}
+          className={`relative z-10 shrink-0 transition-colors duration-200 ${
+            active ? "text-primary" : "text-muted-foreground/80"
+          }`}
+        />
+        <span className="relative z-10 flex-1 text-left tracking-[-0.01em]">
+          {item.label}
+        </span>
+      </button>
+    );
+  };
+
+  const renderNavContent = (layoutId: string) => (
+    <div className="relative flex flex-col h-full overflow-hidden grain">
+      <motion.div {...entrance(0)} className="px-5 pt-7 pb-2 flex items-start justify-between">
+        <Logo onClick={() => navigate("/")} />
         <button
           onClick={() => setMobileOpen(false)}
-          className="lg:hidden p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+          aria-label="Close navigation"
+          className="lg:hidden p-1.5 -mr-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
         >
-          <X className="w-5 h-5" />
+          <X size={20} />
         </button>
-      </div>
+      </motion.div>
 
-      {/* New Course CTA */}
-      <div className="px-3 mb-1">
+      <motion.div {...entrance(0.04)} className="px-5 pt-5 pb-5">
+        <div className="flex items-center gap-1.5">
+          <greeting.Icon size={13} weight="duotone" className="text-muted-foreground/70" />
+          <p className="text-[10.5px] font-medium tracking-[0.08em] uppercase text-muted-foreground/70">
+            {greeting.text}
+          </p>
+        </div>
+        <p className="font-display text-[19px] italic text-foreground mt-1 leading-snug">
+          {firstName}
+        </p>
+      </motion.div>
+
+      <motion.div {...entrance(0.08)} className="px-4">
         <button
           onClick={openImport}
-          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-primary to-[#4f46e5] text-white text-sm font-semibold hover:shadow-lg hover:shadow-primary/25 hover:scale-[1.02] transition-all active:scale-[0.97]"
+          className="w-full flex items-center justify-center gap-2 px-4 py-[10px] rounded-lg bg-[#7c6ce5] text-white text-[13.5px] font-medium tracking-[-0.01em] transition-all duration-200 hover:bg-[#6f5edd] active:scale-[0.98] shadow-[0_4px_14px_rgba(124,108,229,0.35)]"
         >
-          <PlusCircle className="w-4 h-4" />
-          New Course
+          <Plus size={15} weight="bold" />
+          New course
         </button>
-      </div>
+      </motion.div>
 
-      {/* Main Nav */}
-      <nav className="flex-1 px-3 pt-5">
-        <p className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/60">Menu</p>
-        <div className="space-y-0.5">
-          {mainItems.map((item) => {
-            const active = isActive(item);
-            return (
-              <button
-                key={item.label}
-                onClick={() => navigate(item.path)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 group relative ${
-                  active
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                }`}
-              >
-                <div className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                  active ? "bg-primary/15" : "bg-transparent group-hover:bg-muted"
-                }`}>
-                  <item.icon className={`w-[18px] h-[18px] transition-colors ${active ? "text-primary" : ""}`} />
-                </div>
-                <span className="flex-1 text-left">{item.label}</span>
-                {active && <div className="w-1.5 h-1.5 rounded-full bg-primary" />}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="my-4 mx-3 h-px bg-border/60" />
-
-        <p className="px-3 mb-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/60">General</p>
-        <div className="space-y-0.5">
-          {otherItems.map((item) => {
-            const active = isActive(item);
-            return (
-              <button
-                key={item.label}
-                onClick={() => navigate(item.path)}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200 group ${
-                  active
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
-                }`}
-              >
-                <div className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                  active ? "bg-primary/15" : "bg-transparent group-hover:bg-muted"
-                }`}>
-                  <item.icon className={`w-[18px] h-[18px] ${active ? "text-primary" : ""}`} />
-                </div>
-                <span className="flex-1 text-left">{item.label}</span>
-                {active && <div className="w-1.5 h-1.5 rounded-full bg-primary" />}
-              </button>
-            );
-          })}
+      <nav className="flex-1 px-4 pt-7">
+        <div className="space-y-1">
+          {navItems.map((item, i) => (
+            <motion.div key={item.label} {...entrance(0.12 + i * 0.04)}>
+              {renderNavButton(item, layoutId)}
+            </motion.div>
+          ))}
         </div>
       </nav>
 
-      {/* Bottom section */}
-      <div className="p-3 space-y-1">
-        <button
-          onClick={() => signOut()}
-          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium text-muted-foreground hover:text-destructive hover:bg-destructive/5 transition-all group"
-        >
-          <div className="w-8 h-8 rounded-lg flex items-center justify-center group-hover:bg-destructive/10 transition-colors">
-            <LogOut className="w-[18px] h-[18px]" />
-          </div>
-          Sign Out
-        </button>
-
-        <div className="mx-3 h-px bg-border/60" />
-
-        <button
-          onClick={() => navigate("/settings")}
-          className="w-full flex items-center gap-2.5 p-2.5 rounded-xl hover:bg-muted/60 transition-colors group"
-        >
-          {avatarUrl ? (
-            <img src={avatarUrl} alt={fullName} className="w-9 h-9 rounded-lg object-cover ring-2 ring-border" />
-          ) : (
-            <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center ring-2 ring-border">
-              <span className="text-xs font-bold text-primary">{initials}</span>
+      <motion.div {...entrance(0.24)} className="px-4 pb-4">
+        <div className="mb-3 h-px bg-border/70" />
+        <div className="flex items-center gap-2.5 rounded-lg p-2 -m-2 group">
+          <button
+            onClick={() => navigate("/settings")}
+            className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
+          >
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={fullName}
+                loading="lazy"
+                decoding="async"
+                width={34}
+                height={34}
+                className="w-[34px] h-[34px] rounded-full object-cover ring-1 ring-border shrink-0"
+              />
+            ) : (
+              <div className="w-[34px] h-[34px] rounded-full bg-secondary flex items-center justify-center ring-1 ring-border shrink-0">
+                <span className="text-[11px] font-semibold text-foreground/70">{initials}</span>
+              </div>
+            )}
+            <div className="flex-1 min-w-0">
+              <p className="text-[13px] font-medium text-foreground truncate leading-tight">
+                {fullName}
+              </p>
+              <p className="text-[11px] text-muted-foreground truncate leading-tight mt-0.5">
+                {email}
+              </p>
             </div>
-          )}
-          <div className="flex-1 min-w-0 text-left">
-            <p className="text-[13px] font-semibold text-foreground truncate leading-tight">{fullName}</p>
-            <p className="text-[11px] text-muted-foreground truncate leading-tight mt-0.5">{email}</p>
-          </div>
-          <ChevronRight className="w-3.5 h-3.5 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors shrink-0" />
-        </button>
-      </div>
-    </>
+          </button>
+          <button
+            onClick={() => signOut()}
+            aria-label="Sign out"
+            title="Sign out"
+            className="p-2 rounded-lg text-muted-foreground/60 hover:text-destructive hover:bg-destructive/5 transition-colors duration-200 shrink-0"
+          >
+            <SignOut size={17} />
+          </button>
+        </div>
+      </motion.div>
+    </div>
   );
 
   return (
     <>
-      {/* Desktop sidebar */}
-      <aside className="hidden lg:flex fixed left-0 top-0 bottom-0 w-56 bg-card/80 backdrop-blur-xl border-r border-border/50 flex-col z-20">
-        {navContent}
+      <aside className="hidden lg:flex fixed left-0 top-0 bottom-0 w-56 bg-card/70 backdrop-blur-2xl border-r border-border/50 flex-col z-20">
+        {renderNavContent("sidebar-active-desktop")}
       </aside>
 
-      {/* Mobile overlay */}
-      {mobileOpen && (
-        <div
-          className="lg:hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150"
-          onClick={() => setMobileOpen(false)}
-        />
-      )}
-
-      {/* Mobile drawer */}
-      <aside
-        className={`lg:hidden fixed left-0 top-0 bottom-0 w-64 bg-card border-r border-border/50 flex flex-col z-50 transition-transform duration-300 ${
-          mobileOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
-      >
-        {navContent}
-      </aside>
+      <AnimatePresence>
+        {mobileOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              className="lg:hidden fixed inset-0 z-40 bg-black/40 backdrop-blur-sm"
+              onClick={() => setMobileOpen(false)}
+            />
+            <motion.aside
+              initial={reduce ? { opacity: 0 } : { x: "-100%" }}
+              animate={reduce ? { opacity: 1 } : { x: 0 }}
+              exit={reduce ? { opacity: 0 } : { x: "-100%" }}
+              transition={reduce ? { duration: 0.15 } : { type: "spring", stiffness: 340, damping: 36 }}
+              className="lg:hidden fixed left-0 top-0 bottom-0 w-64 bg-card border-r border-border/50 flex flex-col z-50 shadow-premium-lg"
+            >
+              {renderNavContent("sidebar-active-mobile")}
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
     </>
   );
 };

@@ -1,19 +1,10 @@
-import { useEffect, useState } from "react";
 import { CheckCircle2, BookCheck, Sparkles, Activity } from "lucide-react";
-import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/lib/supabase";
-
-interface ActivityItem {
-  id: string;
-  event_type: string;
-  title: string;
-  detail: string | null;
-  created_at: string;
-}
+import { StaggerContainer, StaggerItem } from "@/components/motion";
+import { useRecentActivity } from "@/hooks/queries";
 
 const EVENT_STYLES: Record<string, { icon: React.ElementType; bg: string }> = {
   lesson_completed: { icon: CheckCircle2, bg: "bg-accent text-accent-foreground" },
-  module_completed: { icon: BookCheck, bg: "bg-green-50 text-success" },
+  module_completed: { icon: BookCheck, bg: "bg-emerald-50 text-success" },
   quiz_passed: { icon: CheckCircle2, bg: "bg-accent text-accent-foreground" },
   ai_note_generated: { icon: Sparkles, bg: "bg-amber-50 text-warning" },
 };
@@ -33,55 +24,42 @@ function timeAgo(iso: string): string {
 }
 
 const RecentActivity = () => {
-  const { user } = useAuth();
-  const [items, setItems] = useState<ActivityItem[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!user) return;
-
-    async function load() {
-      const { data } = await supabase
-        .from("activity_log")
-        .select("id, event_type, title, detail, created_at")
-        .eq("user_id", user!.id)
-        .order("created_at", { ascending: false })
-        .limit(5);
-
-      if (data) setItems(data);
-      setLoading(false);
-    }
-
-    load();
-  }, [user]);
+  const { data, isLoading: loading } = useRecentActivity();
+  const items = data ?? [];
 
   return (
-    <div className="bg-card rounded-xl border border-border p-5">
-      <h3 className="font-semibold text-foreground mb-4">Recent Activity</h3>
+    <div className="bg-card rounded-2xl border border-border/80 p-5 shadow-premium">
+      <h3 className="font-display font-semibold text-foreground mb-4 tracking-tight">Recent Activity</h3>
       <div className="space-y-4">
         {loading ? (
           <p className="text-sm text-muted-foreground py-2">Loading...</p>
         ) : items.length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">No activity yet. Start a course to see your progress here.</p>
+          <p className="text-sm text-muted-foreground py-2">
+            No activity yet. Start a course to see your progress here.
+          </p>
         ) : (
-          items.map((a) => {
-            const style = EVENT_STYLES[a.event_type] || DEFAULT_STYLE;
-            const Icon = style.icon;
-            return (
-              <div key={a.id} className="flex items-start gap-3">
-                <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${style.bg}`}>
-                  <Icon className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground">{a.title}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {timeAgo(a.created_at)}
-                    {a.detail ? ` • ${a.detail}` : ""}
-                  </p>
-                </div>
-              </div>
-            );
-          })
+          <StaggerContainer className="space-y-4" stagger={0.06}>
+            {items.map((a) => {
+              const style = EVENT_STYLES[a.event_type] || DEFAULT_STYLE;
+              const Icon = style.icon;
+              return (
+                <StaggerItem key={a.id}>
+                  <div className="flex items-start gap-3">
+                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${style.bg}`}>
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">{a.title}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {timeAgo(a.created_at)}
+                        {a.detail ? ` • ${a.detail}` : ""}
+                      </p>
+                    </div>
+                  </div>
+                </StaggerItem>
+              );
+            })}
+          </StaggerContainer>
         )}
       </div>
     </div>

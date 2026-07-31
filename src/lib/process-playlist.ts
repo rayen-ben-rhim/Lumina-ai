@@ -14,11 +14,12 @@ export async function startPlaylistProcessing(
       status: "extracting",
       progress: 0,
       current_step: 1,
-    })
+    } as never)
     .select("id")
     .single();
 
-  if (insertErr || !job) {
+  const jobId = (job as { id: string } | null)?.id;
+  if (insertErr || !jobId) {
     return {
       importJobId: "",
       error: insertErr?.message ?? "Failed to create import job",
@@ -28,7 +29,7 @@ export async function startPlaylistProcessing(
   // 2. Invoke the Edge Function (fire-and-forget from the client's perspective)
   supabase.functions
     .invoke("process-playlist", {
-      body: { import_job_id: job.id },
+      body: { import_job_id: jobId },
     })
     .then(({ error }) => {
       if (error) {
@@ -36,5 +37,5 @@ export async function startPlaylistProcessing(
       }
     });
 
-  return { importJobId: job.id, error: null };
+  return { importJobId: jobId, error: null };
 }

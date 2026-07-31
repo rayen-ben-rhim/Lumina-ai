@@ -3,44 +3,14 @@ import { useParams, useNavigate } from "react-router-dom";
 import {
   ChevronLeft, ChevronRight, CheckCircle2, Info, Sparkles, Send, Loader2,
 } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+import { useQueryClient } from "@tanstack/react-query";
 import TopBar from "@/components/TopBar";
 import Footer from "@/components/Footer";
+import { FadeUp, MotionButton, PageTransition } from "@/components/motion";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/lib/supabase";
-
-interface LessonData {
-  id: string;
-  title: string;
-  display_id: string | null;
-  video_url: string | null;
-  duration_seconds: number;
-  summary: string | null;
-  takeaways: string[] | null;
-  module_id: string;
-  module_title: string;
-  module_position: number;
-  course_id: string;
-  course_title: string;
-  course_slug: string;
-}
-
-interface SiblingLesson {
-  id: string;
-  title: string;
-  position: number;
-}
-
-interface QuizQ {
-  id: string;
-  question: string;
-  options: string[];
-  correct_index: number;
-}
-
-interface AINote {
-  time_range: string | null;
-  content: string;
-}
+import { useLessonDetail, type LessonDetail } from "@/hooks/queries";
 
 function extractYouTubeId(url: string): string | null {
   try {
@@ -58,119 +28,26 @@ const LessonPlayer = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const queryClient = useQueryClient();
 
-  const [lesson, setLesson] = useState<LessonData | null>(null);
-  const [siblings, setSiblings] = useState<SiblingLesson[]>([]);
-  const [quizzes, setQuizzes] = useState<QuizQ[]>([]);
-  const [aiNotes, setAiNotes] = useState<AINote[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: lesson, isLoading: loading } = useLessonDetail(id);
+  const siblings = lesson?.siblings ?? [];
+  const quizzes = lesson?.quizzes ?? [];
+  const aiNotes = lesson?.aiNotes ?? [];
+  const completed = lesson?.completed ?? false;
 
   const [currentQuiz, setCurrentQuiz] = useState(0);
   const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null);
   const [answeredQuestions, setAnsweredQuestions] = useState<Record<number, number>>({});
   const [activeTab, setActiveTab] = useState<Tab>("summary");
   const [aiInput, setAiInput] = useState("");
-  const [completed, setCompleted] = useState(false);
 
+  // Reset quiz state when navigating between lessons
   useEffect(() => {
-    if (!id || !user) return;
-
-    async function load() {
-      setLoading(true);
-      setCurrentQuiz(0);
-      setSelectedAnswer(null);
-      setAnsweredQuestions({});
-      setCompleted(false);
-
-      // Fetch lesson with module and course info
-      const { data: lessonRow } = await supabase
-        .from("lessons")
-        .select(`
-          id, title, display_id, video_url, duration_seconds, summary, takeaways,
-          module:modules (
-            id, title, position,
-            course:courses ( id, title, slug )
-          )
-        `)
-        .eq("id", id)
-        .single();
-
-      if (!lessonRow || !lessonRow.module) {
-        setLoading(false);
-        return;
-      }
-
-      const mod = lessonRow.module as any;
-      const course = mod.course as any;
-
-      setLesson({
-        id: lessonRow.id,
-        title: lessonRow.title,
-        display_id: lessonRow.display_id,
-        video_url: lessonRow.video_url,
-        duration_seconds: lessonRow.duration_seconds,
-        summary: lessonRow.summary,
-        takeaways: lessonRow.takeaways as string[] | null,
-        module_id: mod.id,
-        module_title: mod.title,
-        module_position: mod.position,
-        course_id: course.id,
-        course_title: course.title,
-        course_slug: course.slug,
-      });
-
-      // Fetch sibling lessons in same module
-      const { data: siblingRows } = await supabase
-        .from("lessons")
-        .select("id, title, position")
-        .eq("module_id", mod.id)
-        .order("position", { ascending: true });
-
-      setSiblings(siblingRows ?? []);
-
-      // Fetch quiz questions for this lesson
-      const { data: quizRows } = await supabase
-        .from("quiz_questions")
-        .select("id, question, options, correct_index")
-        .eq("lesson_id", id)
-        .order("position", { ascending: true });
-
-      setQuizzes(
-        (quizRows ?? []).map((q: any) => ({
-          id: q.id,
-          question: q.question,
-          options: q.options as string[],
-          correct_index: q.correct_index,
-        }))
-      );
-
-      // Fetch AI notes
-      const { data: noteRows } = await supabase
-        .from("ai_notes")
-        .select("time_range, content")
-        .eq("lesson_id", id)
-        .eq("user_id", user!.id)
-        .order("created_at", { ascending: true });
-
-      setAiNotes(noteRows ?? []);
-
-      // Check if already completed
-      const { data: progressRow } = await supabase
-        .from("lesson_progress")
-        .select("status")
-        .eq("user_id", user!.id)
-        .eq("lesson_id", id)
-        .single();
-
-      if (progressRow?.status === "completed") {
-        setCompleted(true);
-      }
-
-      setLoading(false);
-    }
-
-    load();
-  }, [id, user]);
+    setCurrentQuiz(0);
+    setSelectedAnswer(null);
+    setAnsweredQuestions({});
+  }, [id]);
 
   const markCompleted = async () => {
     if (!user || !id || completed) return;
@@ -181,11 +58,20 @@ const LessonPlayer = () => {
         lesson_id: id,
         status: "completed",
         completed_at: new Date().toISOString(),
-      },
+      } as never,
       { onConflict: "user_id,lesson_id" }
     );
 
-    setCompleted(true);
+    // Reflect completion in the lesson cache immediately, and mark related
+    // caches stale so course/dashboard progress refresh on next visit.
+    queryClient.setQueryData<LessonDetail | null>(
+      ["lesson", id, user.id],
+      (prev) => (prev ? { ...prev, completed: true } : prev)
+    );
+    queryClient.invalidateQueries({ queryKey: ["course"] });
+    queryClient.invalidateQueries({ queryKey: ["enrollments", user.id] });
+    queryClient.invalidateQueries({ queryKey: ["learning-stats", user.id] });
+    queryClient.invalidateQueries({ queryKey: ["recent-activity", user.id] });
   };
 
   const handleSubmitAnswer = async () => {
@@ -199,7 +85,8 @@ const LessonPlayer = () => {
         question_id: quiz.id,
         selected_index: selectedAnswer,
         is_correct: selectedAnswer === quiz.correct_index,
-      });
+      } as never);
+      queryClient.invalidateQueries({ queryKey: ["learning-stats", user.id] });
     }
   };
 
@@ -239,12 +126,12 @@ const LessonPlayer = () => {
   const youtubeId = lesson.video_url ? extractYouTubeId(lesson.video_url) : null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-background">
+    <div className="min-h-screen flex flex-col bg-glow">
       <TopBar />
 
       <main className="flex-1 px-4 sm:px-6 lg:px-8 py-4 lg:py-6 max-w-[1200px] mx-auto w-full">
-        {/* Breadcrumb */}
-        <div className="text-xs font-medium uppercase tracking-wider mb-4 animate-fade-in-up">
+        <PageTransition>
+        <div className="text-xs font-medium uppercase tracking-wider mb-4">
           <span
             className="text-muted-foreground cursor-pointer hover:text-foreground transition-colors"
             onClick={() => navigate(`/courses/${lesson.course_slug}`)}
@@ -255,76 +142,82 @@ const LessonPlayer = () => {
           <span className="text-primary">{lesson.module_title}</span>
         </div>
 
-        {/* Title + Nav */}
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4 lg:mb-6 animate-fade-in-up" style={{ animationDelay: "60ms" }}>
+        <FadeUp className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-4 lg:mb-6">
           <div>
-            <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold text-foreground leading-tight text-balance max-w-lg">
+            <h1 className="font-display text-xl sm:text-2xl lg:text-3xl font-semibold text-foreground leading-tight text-balance max-w-lg tracking-tight">
               {lesson.display_id ? `${lesson.display_id}: ` : ""}{lesson.title}
             </h1>
-            {completed && (
-              <div className="flex items-center gap-1.5 mt-2 text-primary">
-                <CheckCircle2 className="w-4 h-4" />
-                <span className="text-sm font-medium">Completed</span>
-              </div>
-            )}
+            <AnimatePresence>
+              {completed && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.8, y: 4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  className="flex items-center gap-1.5 mt-2 text-primary"
+                >
+                  <motion.div
+                    initial={{ scale: 0 }}
+                    animate={{ scale: 1 }}
+                    transition={{ type: "spring", stiffness: 500, damping: 15 }}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                  </motion.div>
+                  <span className="text-sm font-medium">Completed — nice work!</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => prevLesson && navigate(`/lesson/${prevLesson.id}`)}
               disabled={!prevLesson}
-              className="h-9 lg:h-10 px-3 lg:px-4 rounded-lg bg-card border border-border text-xs lg:text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors active:scale-[0.97] flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="h-9 lg:h-10 px-3 lg:px-4 rounded-xl bg-card border border-border text-xs lg:text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
             >
               <ChevronLeft className="w-4 h-4" />
               <span className="hidden sm:inline">Previous</span>
             </button>
-            <button
+            <MotionButton
               onClick={() => nextLesson && navigate(`/lesson/${nextLesson.id}`)}
               disabled={!nextLesson}
-              className="h-9 lg:h-10 px-3 lg:px-4 rounded-lg bg-primary text-primary-foreground text-xs lg:text-sm font-medium hover:opacity-90 transition-opacity active:scale-[0.97] flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="h-9 lg:h-10 px-3 lg:px-4 rounded-xl bg-primary text-primary-foreground text-xs lg:text-sm font-medium flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed shadow-glow"
             >
               <span className="hidden sm:inline">Next</span>
               <ChevronRight className="w-4 h-4" />
-            </button>
+            </MotionButton>
           </div>
-        </div>
+        </FadeUp>
 
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-6">
-          {/* Left column */}
           <div>
-            {/* Video Player */}
-            <div
-              className="relative rounded-2xl overflow-hidden bg-foreground/95 aspect-video animate-fade-in-up"
-              style={{ animationDelay: "120ms" }}
-            >
-              {youtubeId ? (
-                <iframe
-                  src={`https://www.youtube.com/embed/${youtubeId}?rel=0`}
-                  title={lesson.title}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  allowFullScreen
-                  className="w-full h-full"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <p className="text-sm text-card/50">No video available for this lesson</p>
-                </div>
-              )}
-            </div>
+            <FadeUp delay={0.08}>
+              <div className="relative rounded-3xl overflow-hidden bg-foreground/95 aspect-video shadow-premium-lg">
+                {youtubeId ? (
+                  <iframe
+                    src={`https://www.youtube.com/embed/${youtubeId}?rel=0`}
+                    title={lesson.title}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    className="w-full h-full"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <p className="text-sm text-card/50">No video available for this lesson</p>
+                  </div>
+                )}
+              </div>
+            </FadeUp>
 
-            {/* Mark as completed button */}
             {!completed && (
-              <button
+              <MotionButton
                 onClick={markCompleted}
-                className="mt-4 w-full h-11 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 transition-opacity active:scale-[0.97] flex items-center justify-center gap-2"
+                className="mt-4 w-full h-11 rounded-xl bg-gradient-to-r from-primary to-primary-glow text-primary-foreground text-sm font-semibold flex items-center justify-center gap-2 shadow-glow"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 Mark as Completed
-              </button>
+              </MotionButton>
             )}
 
-            {/* Tabs */}
-            <div className="mt-6 border-b border-border flex gap-6 animate-fade-in-up" style={{ animationDelay: "180ms" }}>
+            <FadeUp delay={0.12} className="mt-6 border-b border-border flex gap-6 relative">
               {([
                 { key: "summary" as Tab, label: "Summary" },
                 { key: "takeaways" as Tab, label: "Key Takeaways" },
@@ -333,23 +226,29 @@ const LessonPlayer = () => {
                 <button
                   key={tab.key}
                   onClick={() => setActiveTab(tab.key)}
-                  className={`pb-3 text-sm font-medium transition-colors flex items-center gap-1.5 border-b-2 -mb-px ${
+                  className={`relative pb-3 text-sm font-medium transition-colors flex items-center gap-1.5 ${
                     activeTab === tab.key
-                      ? "border-primary text-foreground"
-                      : "border-transparent text-muted-foreground hover:text-foreground"
+                      ? "text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
                   {tab.icon && <tab.icon className="w-3.5 h-3.5" />}
                   {tab.label}
+                  {activeTab === tab.key && (
+                    <motion.span
+                      layoutId="lesson-tab"
+                      className="absolute left-0 right-0 -bottom-px h-0.5 bg-primary rounded-full"
+                      transition={{ type: "spring", stiffness: 400, damping: 30 }}
+                    />
+                  )}
                 </button>
               ))}
-            </div>
+            </FadeUp>
 
-            {/* Tab content */}
-            <div className="mt-6 animate-fade-in-up" style={{ animationDelay: "240ms" }}>
+            <FadeUp delay={0.16} className="mt-6">
               {activeTab === "summary" && (
-                <div className="bg-card rounded-xl border border-border p-6">
-                  <h3 className="text-base font-bold text-foreground mb-3">Lesson Summary</h3>
+                <div className="bg-card rounded-2xl border border-border/80 p-6 shadow-premium">
+                  <h3 className="font-display text-base font-semibold text-foreground mb-3 tracking-tight">Lesson Summary</h3>
                   <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
                     {lesson.summary || "No summary available yet. Watch the video to learn about this topic."}
                   </p>
@@ -357,8 +256,8 @@ const LessonPlayer = () => {
               )}
 
               {activeTab === "takeaways" && (
-                <div className="bg-card rounded-xl border border-border p-6">
-                  <h3 className="text-base font-bold text-foreground mb-3">Key Takeaways</h3>
+                <div className="bg-card rounded-2xl border border-border/80 p-6 shadow-premium">
+                  <h3 className="font-display text-base font-semibold text-foreground mb-3 tracking-tight">Key Takeaways</h3>
                   {lesson.takeaways && lesson.takeaways.length > 0 ? (
                     <ul className="space-y-3">
                       {lesson.takeaways.map((t, i) => (
@@ -375,10 +274,10 @@ const LessonPlayer = () => {
               )}
 
               {activeTab === "notes" && (
-                <div className="bg-card rounded-xl border border-border p-6">
+                <div className="bg-card rounded-2xl border border-border/80 p-6 shadow-premium">
                   <div className="flex items-center gap-1.5 mb-3">
                     <Sparkles className="w-4 h-4 text-primary" />
-                    <h3 className="text-base font-bold text-foreground">AI-Generated Notes</h3>
+                    <h3 className="font-display text-base font-semibold text-foreground tracking-tight">AI-Generated Notes</h3>
                   </div>
                   {aiNotes.length > 0 ? (
                     <div className="space-y-3 text-sm text-muted-foreground">
@@ -398,14 +297,12 @@ const LessonPlayer = () => {
                   )}
                 </div>
               )}
-            </div>
+            </FadeUp>
           </div>
 
-          {/* Right column */}
           <div className="space-y-5">
-            {/* Quiz */}
             {quizzes.length > 0 ? (
-              <div className="bg-card rounded-xl border border-border p-5 animate-fade-in-up" style={{ animationDelay: "150ms" }}>
+              <FadeUp delay={0.1} className="bg-card rounded-2xl border border-border/80 p-5 shadow-premium">
                 <div className="flex items-center justify-between mb-4">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-primary">Knowledge Check</p>
                   <p className="text-xs text-muted-foreground">Question {currentQuiz + 1} of {quizzes.length}</p>
@@ -424,7 +321,7 @@ const LessonPlayer = () => {
                         key={i}
                         onClick={() => !isAnswered && setSelectedAnswer(i)}
                         disabled={isAnswered}
-                        className={`w-full text-left p-3 rounded-lg border text-sm transition-all active:scale-[0.98] flex items-start gap-2.5 ${
+                        className={`w-full text-left p-3 rounded-xl border text-sm transition-all flex items-start gap-2.5 ${
                           isCorrect
                             ? "border-green-400 bg-green-50 text-foreground"
                             : isWrong
@@ -448,15 +345,15 @@ const LessonPlayer = () => {
                 </div>
 
                 {!isAnswered ? (
-                  <button
+                  <MotionButton
                     onClick={handleSubmitAnswer}
                     disabled={selectedAnswer === null}
-                    className="w-full mt-4 h-11 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 transition-opacity active:scale-[0.97] disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="w-full mt-4 h-11 rounded-xl bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     Submit Answer
-                  </button>
+                  </MotionButton>
                 ) : (
-                  <button
+                  <MotionButton
                     onClick={() => {
                       if (currentQuiz < quizzes.length - 1) {
                         setCurrentQuiz(currentQuiz + 1);
@@ -464,28 +361,27 @@ const LessonPlayer = () => {
                       }
                     }}
                     disabled={currentQuiz >= quizzes.length - 1}
-                    className="w-full mt-4 h-11 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 transition-opacity active:scale-[0.97] disabled:opacity-40"
+                    className="w-full mt-4 h-11 rounded-xl bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-40"
                   >
                     {currentQuiz < quizzes.length - 1 ? "Next Question" : "Quiz Complete!"}
-                  </button>
+                  </MotionButton>
                 )}
 
-                <div className="flex items-start gap-2 mt-3 p-3 rounded-lg bg-muted">
+                <div className="flex items-start gap-2 mt-3 p-3 rounded-xl bg-muted">
                   <Info className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
                   <p className="text-xs text-muted-foreground">
                     {Object.keys(answeredQuestions).length} of {quizzes.length} answered
                   </p>
                 </div>
-              </div>
+              </FadeUp>
             ) : (
-              <div className="bg-card rounded-xl border border-border p-5 animate-fade-in-up" style={{ animationDelay: "150ms" }}>
+              <FadeUp delay={0.1} className="bg-card rounded-2xl border border-border/80 p-5 shadow-premium">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-primary mb-3">Knowledge Check</p>
                 <p className="text-sm text-muted-foreground">No quiz questions for this lesson.</p>
-              </div>
+              </FadeUp>
             )}
 
-            {/* AI Tutor */}
-            <div className="bg-foreground rounded-xl p-5 animate-fade-in-up" style={{ animationDelay: "300ms" }}>
+            <FadeUp delay={0.18} className="bg-foreground rounded-2xl p-5 shadow-premium-lg">
               <div className="flex items-center gap-1.5 mb-2">
                 <Sparkles className="w-3.5 h-3.5 text-primary-foreground/70" />
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-primary-foreground/70">AI Tutor Online</p>
@@ -499,16 +395,15 @@ const LessonPlayer = () => {
                   value={aiInput}
                   onChange={(e) => setAiInput(e.target.value)}
                   placeholder="Ask Lumina AI..."
-                  className="w-full h-10 pl-4 pr-10 rounded-lg bg-primary-foreground/10 border border-primary-foreground/10 text-sm text-primary-foreground placeholder:text-primary-foreground/40 focus:outline-none focus:ring-2 focus:ring-primary-foreground/20"
+                  className="w-full h-10 pl-4 pr-10 rounded-xl bg-primary-foreground/10 border border-primary-foreground/10 text-sm text-primary-foreground placeholder:text-primary-foreground/40 focus:outline-none focus:ring-2 focus:ring-primary-foreground/20"
                 />
-                <button className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md bg-primary flex items-center justify-center hover:opacity-90 transition-opacity active:scale-[0.95]">
+                <button className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-lg bg-primary flex items-center justify-center hover:opacity-90 transition-opacity">
                   <Send className="w-3.5 h-3.5 text-primary-foreground" />
                 </button>
               </div>
-            </div>
+            </FadeUp>
 
-            {/* Lesson list in module */}
-            <div className="bg-card rounded-xl border border-border p-5 animate-fade-in-up" style={{ animationDelay: "350ms" }}>
+            <FadeUp delay={0.22} className="bg-card rounded-2xl border border-border/80 p-5 shadow-premium">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-3">
                 {lesson.module_title}
               </p>
@@ -517,21 +412,29 @@ const LessonPlayer = () => {
                   <button
                     key={s.id}
                     onClick={() => navigate(`/lesson/${s.id}`)}
-                    className={`w-full text-left p-2.5 rounded-lg text-sm transition-colors ${
+                    className={`relative w-full text-left p-2.5 rounded-xl text-sm transition-colors ${
                       s.id === lesson.id
-                        ? "bg-primary/10 text-primary font-semibold"
+                        ? "text-primary font-semibold"
                         : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
                     }`}
                   >
-                    {s.title}
+                    {s.id === lesson.id && (
+                      <motion.span
+                        layoutId="sibling-lesson"
+                        className="absolute inset-0 rounded-xl bg-primary/10"
+                        transition={{ type: "spring", stiffness: 400, damping: 30 }}
+                      />
+                    )}
+                    <span className="relative z-10">{s.title}</span>
                   </button>
                 ))}
               </div>
-            </div>
+            </FadeUp>
           </div>
         </div>
 
         <Footer />
+        </PageTransition>
       </main>
     </div>
   );

@@ -1,92 +1,64 @@
-import { useEffect, useState } from "react";
-import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/lib/supabase";
-
-interface Stats {
-  lessonsCompleted: number;
-  avgScore: number;
-  enrolledCount: number;
-  completedCourses: number;
-}
+import { motion } from "framer-motion";
+import { AnimatedNumber } from "@/components/motion";
+import { useEnrollments, useLearningStats } from "@/hooks/queries";
 
 const QuickStats = () => {
-  const { user } = useAuth();
-  const [stats, setStats] = useState<Stats>({
-    lessonsCompleted: 0,
-    avgScore: 0,
-    enrolledCount: 0,
-    completedCourses: 0,
-  });
+  // Enrollment counts come from the shared enrollments cache (same request
+  // the dashboard course grid uses) instead of a duplicate query.
+  const { data: enrollments } = useEnrollments();
+  const { data: learning } = useLearningStats();
 
-  useEffect(() => {
-    if (!user) return;
-
-    async function load() {
-      const [lessonRes, quizRes, enrollRes] = await Promise.all([
-        supabase
-          .from("lesson_progress")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", user!.id)
-          .eq("status", "completed"),
-        supabase
-          .from("quiz_attempts")
-          .select("is_correct")
-          .eq("user_id", user!.id),
-        supabase
-          .from("enrollments")
-          .select("id, completed_at", { count: "exact" })
-          .eq("user_id", user!.id),
-      ]);
-
-      const lessonsCompleted = lessonRes.count ?? 0;
-
-      let avgScore = 0;
-      if (quizRes.data && quizRes.data.length > 0) {
-        const correct = quizRes.data.filter((q) => q.is_correct).length;
-        avgScore = Math.round((correct / quizRes.data.length) * 100);
-      }
-
-      const enrolledCount = enrollRes.count ?? 0;
-      const completedCourses = enrollRes.data
-        ? enrollRes.data.filter((e) => e.completed_at !== null).length
-        : 0;
-
-      setStats({ lessonsCompleted, avgScore, enrolledCount, completedCourses });
-    }
-
-    load();
-  }, [user]);
+  const stats = {
+    lessonsCompleted: learning?.lessonsCompleted ?? 0,
+    avgScore: learning?.avgScore ?? 0,
+    enrolledCount: enrollments?.length ?? 0,
+    completedCourses: (enrollments ?? []).filter((e) => e.completed_at !== null).length,
+  };
 
   const goalTotal = Math.max(stats.enrolledCount, 1);
   const goalPercent = Math.round((stats.completedCourses / goalTotal) * 100);
-  const goalDash = (goalPercent / 100) * 2 * Math.PI * 20;
+  const circumference = 2 * Math.PI * 20;
+  const goalDash = (goalPercent / 100) * circumference;
 
   return (
-    <div className="bg-card rounded-xl border border-border p-5">
-      <h3 className="font-semibold text-foreground mb-4">Quick Stats</h3>
+    <div className="bg-card rounded-2xl border border-border/80 p-5 shadow-premium">
+      <h3 className="font-display font-semibold text-foreground mb-4 tracking-tight">Quick Stats</h3>
 
       <div className="grid grid-cols-2 gap-4 mb-5">
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Completed</p>
-          <p className="text-3xl font-bold text-primary mt-0.5">{stats.lessonsCompleted}</p>
+          <AnimatedNumber
+            value={stats.lessonsCompleted}
+            className="text-3xl font-bold text-primary mt-0.5 block"
+          />
           <p className="text-[11px] text-muted-foreground">Lessons total</p>
         </div>
         <div>
           <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Avg. Score</p>
-          <p className="text-3xl font-bold text-success mt-0.5">{stats.avgScore}%</p>
+          <AnimatedNumber
+            value={stats.avgScore}
+            suffix="%"
+            className="text-3xl font-bold text-success mt-0.5 block"
+          />
           <p className="text-[11px] text-muted-foreground">From AI Quizzes</p>
         </div>
       </div>
 
-      <div className="flex items-center gap-3 pt-4 border-t border-border">
+      <div className="flex items-center gap-3 pt-4 border-t border-border/70">
         <div className="relative w-12 h-12">
           <svg className="w-12 h-12 -rotate-90" viewBox="0 0 48 48">
             <circle cx="24" cy="24" r="20" fill="none" stroke="hsl(var(--muted))" strokeWidth="3" />
-            <circle
-              cx="24" cy="24" r="20" fill="none"
-              stroke="hsl(var(--primary))" strokeWidth="3"
-              strokeDasharray={`${goalDash} ${2 * Math.PI * 20}`}
+            <motion.circle
+              cx="24"
+              cy="24"
+              r="20"
+              fill="none"
+              stroke="hsl(var(--primary))"
+              strokeWidth="3"
               strokeLinecap="round"
+              initial={{ strokeDasharray: `0 ${circumference}` }}
+              animate={{ strokeDasharray: `${goalDash} ${circumference}` }}
+              transition={{ type: "spring", stiffness: 60, damping: 18, delay: 0.3 }}
             />
           </svg>
           <span className="absolute inset-0 flex items-center justify-center text-[10px] font-bold text-foreground">

@@ -27,6 +27,10 @@ export default function UserAvatar({ size = "sm", showName = false }: UserAvatar
         <img
           src={avatarUrl}
           alt={fullName}
+          loading="lazy"
+          decoding="async"
+          width={40}
+          height={40}
           className={`${dim} rounded-full object-cover`}
         />
       ) : (
